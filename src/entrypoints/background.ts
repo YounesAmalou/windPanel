@@ -1,42 +1,29 @@
 import { ACTION_STATUS_MESSAGE, TOGGLE_PANEL_MESSAGE } from '../lib/constant';
 
-const ENABLED_TITLE = 'Open WindPanel theme editor';
-const DISABLED_TITLE = 'No Tailwind theme variables present on this website';
+const ENABLED_TITLE = 'Edit this page’s theme with WindPanel';
+const DISABLED_TITLE = 'No Tailwind theme variables found on this page';
 
 export default defineBackground(() => {
-  void browser.action.setTitle({ title: DISABLED_TITLE });
-  void browser.action.disable();
+  // Firefox still builds as Manifest V2, where the toolbar button has its old name.
+  const action = browser.action ?? browser.browserAction;
+
+  // Off by default. The browser drops a tab's own state when it navigates to a new document, and
+  // the content script turns the button back on once it finds a theme.
+  void action.disable();
 
   browser.runtime.onMessage.addListener((message, sender) => {
-    if (message?.type !== ACTION_STATUS_MESSAGE || sender.tab?.id == null) return;
+    const tabId = sender.tab?.id;
+    // Frames run no content script, but be explicit: only the page itself decides.
+    if (message?.type !== ACTION_STATUS_MESSAGE || tabId == null || sender.frameId) return;
 
-    void setActionAvailability(sender.tab.id, Boolean(message.hasTheme));
+    void action.setTitle({ tabId, title: message.hasTheme ? ENABLED_TITLE : DISABLED_TITLE });
+    void (message.hasTheme ? action.enable(tabId) : action.disable(tabId));
   });
 
-  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.status === 'loading') {
-      void setActionAvailability(tabId, false);
-    }
-  });
-
-  browser.action.onClicked.addListener((tab) => {
+  action.onClicked.addListener((tab) => {
     if (tab.id == null) return;
-
-    void browser.tabs.sendMessage(tab.id, {
-      type: TOGGLE_PANEL_MESSAGE,
+    browser.tabs.sendMessage(tab.id, { type: TOGGLE_PANEL_MESSAGE }).catch(() => {
+      // No content script here, for example on a page opened before the extension was installed.
     });
   });
 });
-
-async function setActionAvailability(tabId: number, hasTheme: boolean): Promise<void> {
-  await browser.action.setTitle({
-    tabId,
-    title: hasTheme ? ENABLED_TITLE : DISABLED_TITLE,
-  });
-
-  if (hasTheme) {
-    await browser.action.enable(tabId);
-  } else {
-    await browser.action.disable(tabId);
-  }
-}

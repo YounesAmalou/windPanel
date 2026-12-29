@@ -4,15 +4,24 @@ import { defineConfig } from 'wxt';
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-svelte'],
-  manifest: {
+  manifest: ({ browser, manifestVersion }) => ({
     name: 'WindPanel',
-    description: 'A browser extension for Tailwind CSS theme variable inspection and customization.',
+    description: 'Edit the Tailwind CSS theme variables of any page, live, then copy the CSS.',
     permissions: ['storage'],
-    tags: ['tailwind', 'css', 'theme', 'variables', 'inspection', 'customization'],
     action: {
-      default_title: 'No Tailwind theme variables present on this website',
+      default_title: 'No Tailwind theme variables found on this page',
     },
-  },
+    commands: {
+      [manifestVersion === 2 ? '_execute_browser_action' : '_execute_action']: {
+        suggested_key: { default: 'Alt+Shift+W' },
+      },
+    },
+    ...(browser === 'firefox' && {
+      browser_specific_settings: {
+        gecko: { data_collection_permissions: { required: ['none'] } },
+      },
+    }),
+  }),
   webExt: {
     startUrls: ['http://localhost:4321/extension-demo'],
   },

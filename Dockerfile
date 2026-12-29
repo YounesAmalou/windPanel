@@ -1,25 +1,17 @@
-FROM oven/bun:latest AS builder
+FROM oven/bun:1.5-alpine AS builder
 
 WORKDIR /app
 
+# The site shows the extension's own panel, so it needs both packages.
 COPY package.json bun.lock ./
-COPY tsconfig.json wxt.config.ts wxt-env.d.ts ./
+COPY demo/package.json demo/bun.lock ./demo/
+RUN bun install --frozen-lockfile --ignore-scripts && bun install --cwd demo --frozen-lockfile
+
 COPY src ./src
-COPY public ./public
-RUN bun install --frozen-lockfile
-
-WORKDIR /app/demo
-COPY demo/package.json demo/bun.lock ./
-RUN bun install --frozen-lockfile
-
-WORKDIR /app
 COPY demo ./demo
-
-WORKDIR /app/demo
-ENV PUBLIC_HOSTED_DEMO=true
-ENV PUBLIC_GA_MEASUREMENT_ID=G-8GKG8GB0GV
-RUN bun run build
+RUN bun run --cwd demo build
 
 FROM nginx:alpine
 
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/demo/dist /usr/share/nginx/html

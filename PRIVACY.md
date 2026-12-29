@@ -1,41 +1,22 @@
-# WindPanel Privacy Policy
+# Privacy
 
-Effective date: May 22, 2026
+WindPanel collects nothing. There are no analytics, no accounts and no server.
 
-WindPanel is a browser extension for inspecting and editing Tailwind CSS theme variables on the current website. This policy explains what data the extension accesses, stores, and does not collect.
+## The extension
 
-## Single Purpose
+WindPanel runs on the pages you open so it can find their theme variables. It reads the page's CSS inside your browser and never sends it, or the address of the page, anywhere.
 
-WindPanel detects Tailwind CSS theme variables on web pages and provides an in-page panel for previewing, editing, importing, exporting, and saving theme presets locally.
+The presets you save, and the side you dock the panel on, are kept in your browser's extension storage. Removing the extension deletes them.
 
-## Data Access
+It writes to your clipboard only when you press Copy.
 
-WindPanel runs a content script on websites so it can detect CSS custom properties and theme mode selectors such as `:root`, `.dark`, or other page-defined mode selectors. It reads the page's CSS theme variables, the active theme mode from the document HTML/body state, and related style information needed to render previews and apply local theme edits.
+## The website
 
-WindPanel does not collect browsing history, page text content, account data, passwords, payment data, health data, location data, personal communications, or personally identifiable information.
+https://windpanel.yousen.dev sets no cookies and loads nothing from other companies. If you save a preset in the panel shown there, it stays in that browser's local storage. The web server may keep a short technical log of requests, such as an IP address and the time.
 
-## Local Storage
+## Permissions
 
-WindPanel uses Chrome extension storage only to save user-created or imported theme presets. Stored preset data may include preset names, CSS variable names, CSS variable values, mode labels/selectors, and timestamps used to manage those presets.
+- `storage` keeps your presets.
+- Access to all sites lets the toolbar button light up on pages that have a theme, wherever they are.
 
-This data stays in the user's browser through Chrome's extension storage. WindPanel does not transmit saved presets to the developer or to any third-party service.
-
-## Remote Code
-
-WindPanel does not use remote JavaScript or remote WebAssembly. All extension code is packaged with the extension.
-
-## Data Sharing
-
-WindPanel does not sell, transfer, or share user data with third parties.
-
-WindPanel does not use user data for purposes unrelated to its single purpose.
-
-WindPanel does not use user data to determine creditworthiness or for lending purposes.
-
-## Network Requests
-
-WindPanel does not require network requests to provide its core functionality. Marketplace and external sharing features are planned for future development, but they are not part of the current extension behavior described by this policy.
-
-## Contact
-
-For privacy questions, open an issue in the WindPanel project repository or contact the project maintainer through the repository's published support channel.
+Last updated: 29 December 2026

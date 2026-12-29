@@ -1,70 +1,51 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  DEFAULT_MODE_ID,
-  REQUIRED_THEME_VARIABLES,
-  groupThemeVariables,
-  hasRequiredThemeVariables,
-  mergeVariables,
-  updateModeValue,
-  type ThemeDocument,
-} from './theme';
+import { groupThemeVariables, hasRequiredThemeVariables, isLikelyColorVariable, mergeVariables } from './theme';
 
 describe('theme helpers', () => {
-	  test('keeps built-in variables first when merging custom variables', () => {
-	    const variables = mergeVariables(['custom-token', 'primary', '--z-token']);
+  test('keeps built-in variables first and never invents missing ones', () => {
+    expect(mergeVariables(['custom-token', 'primary', '--z-token', 'background'])).toEqual([
+      'background',
+      'primary',
+      'custom-token',
+      'z-token',
+    ]);
+  });
 
-	    expect(variables.indexOf('font-heading')).toBe(0);
-	    expect(variables.indexOf('background')).toBeLessThan(variables.indexOf('custom-token'));
-	    expect(variables.indexOf('primary')).toBeLessThan(variables.indexOf('custom-token'));
-	    expect(variables).toContain('z-token');
-	  });
-
-  test('groups variables into requested sections', () => {
-    const groups = groupThemeVariables(['primary', 'background', 'radius', 'shadow-md', 'font-heading', 'chart-1', 'unknown']);
+  test('groups variables into sections', () => {
+    const groups = groupThemeVariables([
+      'background',
+      'primary',
+      'border',
+      'sidebar-border',
+      'chart-1',
+      'radius',
+      'shadow-md',
+      'font-heading',
+      'spring',
+    ]);
     const lookup = Object.fromEntries(groups.map((group) => [group.id, group.variables]));
 
-    expect(lookup.basic).toContain('primary');
-    expect(lookup.background).toContain('background');
-    expect(lookup.border).toContain('radius');
-    expect(lookup.border).toContain('shadow-md');
-    expect(lookup.typography).toContain('font-heading');
-    expect(lookup.charts).toContain('chart-1');
-    expect(lookup.misc).toContain('unknown');
+    expect(lookup).toEqual({
+      colors: ['background', 'primary', 'border'],
+      sidebar: ['sidebar-border'],
+      charts: ['chart-1'],
+      shape: ['radius', 'shadow-md'],
+      typography: ['font-heading'],
+      misc: ['spring'],
+    });
   });
 
-  test('requires a complete theme surface before detection qualifies', () => {
-    const complete = Object.fromEntries(REQUIRED_THEME_VARIABLES.map((variable) => [variable, 'oklch(1 0 0)']));
-    const incomplete = { ...complete };
-    delete incomplete.background;
+  test('accepts a stock shadcn theme, which defines no shadows', () => {
+    const stock = { background: 'oklch(1 0 0)', foreground: 'oklch(0.145 0 0)', primary: 'oklch(0.205 0 0)' };
 
-    expect(hasRequiredThemeVariables(complete)).toBe(true);
-    expect(hasRequiredThemeVariables(incomplete)).toBe(false);
+    expect(hasRequiredThemeVariables(stock)).toBe(true);
+    expect(hasRequiredThemeVariables({ ...stock, background: '' })).toBe(false);
   });
 
-  test('updates mode values immutably', () => {
-    const document: ThemeDocument = {
-      version: 1,
-      activeModeId: DEFAULT_MODE_ID,
-      updatedAt: 1,
-      variables: ['background'],
-      modes: [
-	        {
-	          id: DEFAULT_MODE_ID,
-	          label: 'Light',
-	          selector: ':root',
-	          source: 'computed',
-          values: {
-            background: 'white',
-          },
-        },
-      ],
-    };
-
-    const next = updateModeValue(document, DEFAULT_MODE_ID, '--primary', 'oklch(0.5 0.2 250)');
-
-    expect(next).not.toBe(document);
-    expect(document.modes[0].values.primary).toBeUndefined();
-    expect(next.modes[0].values.primary).toBe('oklch(0.5 0.2 250)');
-    expect(next.variables).toContain('primary');
+  test('does not mistake fonts and shadows for colours', () => {
+    expect(isLikelyColorVariable('font-sans', 'serif')).toBe(false);
+    expect(isLikelyColorVariable('shadow-sm', '0 1px 2px rgb(0 0 0 / 0.1)')).toBe(false);
+    expect(isLikelyColorVariable('brand', '222.2 84% 4.9%')).toBe(true);
+    expect(isLikelyColorVariable('primary', 'var(--brand)')).toBe(true);
   });
 });

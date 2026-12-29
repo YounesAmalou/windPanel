@@ -4,331 +4,282 @@ import {
   collectVariablesFromModes,
   createDefaultMode,
   cssVariableName,
-  getMode,
   hasRequiredThemeVariables,
+  hasThemeVariable,
   normalizeVariableName,
   type ThemeActivation,
   type ThemeDocument,
   type ThemeModeDefinition,
   type ThemeValues,
 } from './theme';
-import { inferSelectorInfo, splitSelectorList } from './theme-css';
+import { readRootSelector, splitTopLevel } from './theme-css';
 
-type ModeAccumulator = ThemeModeDefinition & {
-  selectorSet: Set<string>;
-};
+const THEME_ATTRIBUTE_NAMES = ['data-theme', 'data-mode', 'data-color-scheme', 'theme'];
 
-const THEME_ATTRIBUTE_NAMES = ['data-theme', 'data-mode', 'data-color-scheme', 'theme'] as const;
+/** Switches this page has been seen using, so WindPanel flips the same one the page's toggle does. */
+const seenOn = new Map<string, 'html' | 'body'>();
 
-let isApplyingWebsiteMode = false;
+/**
+ * Reads the page's theme. `overridden` lists variables WindPanel is overriding right now: their
+ * computed value is ours, so the stylesheet value (or the last known one) is used instead.
+ */
+export function detectThemeDocument(
+  overridden: ReadonlySet<string> = new Set(),
+  previous?: ThemeDocument,
+): ThemeDocument {
+  const modes = readModesFromStyleSheets();
+  const computed = readComputedThemeValues(modes);
+  let base = modes.find((mode) => mode.id === DEFAULT_MODE_ID);
 
-export function isWindPanelApplyingMode(): boolean {
-  return isApplyingWebsiteMode;
-}
-
-export function detectThemeDocument(): ThemeDocument {
-  const modes = readThemeModesFromCssRules();
-  const baseMode = modes.find((mode) => mode.id === DEFAULT_MODE_ID);
-  const computedValues = readComputedThemeValues();
-
-  if ((!baseMode || !hasRequiredThemeVariables(baseMode.values)) && hasRequiredThemeVariables(computedValues)) {
-    upsertMode(modes, createDefaultMode(computedValues));
+  // Cross-origin stylesheets can't be read, but their computed values can.
+  if (!base && hasRequiredThemeVariables(computed)) {
+    base = createDefaultMode();
+    modes.unshift(base);
   }
+
+  if (!base || !hasRequiredThemeVariables({ ...computed, ...base.values })) return emptyDocument();
 
   const activeModeId = detectActiveModeId(modes);
-  const activeValues = computedValues;
-  const activeMode = modes.find((mode) => mode.id === activeModeId);
+  const active = modes.find((mode) => mode.id === activeModeId) ?? base;
 
-  if (activeMode) {
-    activeMode.values = {
-      ...activeMode.values,
-      ...withoutEmptyValues(activeValues),
-    };
-    activeMode.source = activeMode.source === 'css-rule' ? 'css-rule' : 'computed';
+  for (const variable of Object.keys(computed)) {
+    const declared = active.values[variable];
+    if (!declared && active !== base) continue;
+
+    if (overridden.has(variable)) {
+      const known = declared ?? previous?.modes.find((mode) => mode.id === active.id)?.values[variable];
+      if (known) active.values[variable] = known;
+    } else if (!declared?.includes('var(')) {
+      active.values[variable] = computed[variable] ?? '';
+    }
   }
 
-  const normalizedModes = modes.filter((mode) => hasRequiredThemeVariables(mode.values)).map(normalizeModeSelector);
-  const resolvedActiveModeId = normalizedModes.some((mode) => mode.id === activeModeId)
-    ? activeModeId
-    : normalizedModes[0]?.id || DEFAULT_MODE_ID;
+  if (modes.length === 1) base.label = 'Default';
+  else if (modes.some((mode) => mode.id === 'light')) base.label = 'Default';
 
   return {
     version: 1,
-    variables: collectVariablesFromModes(normalizedModes),
-    modes: normalizedModes,
-    activeModeId: resolvedActiveModeId,
+    variables: collectVariablesFromModes(modes),
+    modes,
+    activeModeId: active.id,
     updatedAt: Date.now(),
   };
 }
 
 export function detectActiveModeId(modes: readonly ThemeModeDefinition[]): string {
+  const active = modes.filter((mode) => mode.id !== DEFAULT_MODE_ID && activationsOf(mode).some(activationMatches));
+  // A class or attribute is a deliberate choice, so it wins over the system preference.
+  return (active.find((mode) => mode.activation?.type !== 'media') ?? active[0])?.id ?? DEFAULT_MODE_ID;
+}
+
+/** Switches the page the way its own toggle would, leaving unrelated classes and attributes alone. */
+export function applyWebsiteMode(modes: readonly ThemeModeDefinition[], modeId: string): void {
+  const selected = modes.find((mode) => mode.id === modeId);
+  if (!selected) return;
+
   for (const mode of modes) {
-    if (mode.id === DEFAULT_MODE_ID || !mode.activation) continue;
-    if (activationMatches(mode.activation)) return mode.id;
+    for (const activation of activationsOf(mode)) {
+      if (mode === selected && activation === selected.activation) continue;
+
+      for (const element of activationElements(activation)) {
+        if (activation.type === 'class') {
+          element.classList.remove(activation.value);
+          if (!element.getAttribute('class')) element.removeAttribute('class');
+        } else if (activation.type === 'attribute' && element.getAttribute(activation.name) === activation.value) {
+          element.removeAttribute(activation.name);
+        }
+      }
+    }
   }
 
-  const html = document.documentElement;
-  const body = document.body;
+  const activation = selected.activation;
+  if (activation?.type !== 'class' && activation?.type !== 'attribute') return;
 
-  if (html.classList.contains('dark') || body?.classList.contains('dark')) {
-    const darkMode = modes.find((mode) => mode.id === 'dark' || mode.activation?.type === 'class' && mode.activation.value === 'dark');
-    if (darkMode) return darkMode.id;
-  }
-
-  for (const attribute of THEME_ATTRIBUTE_NAMES) {
-    const value = html.getAttribute(attribute) || body?.getAttribute(attribute);
-    if (!value) continue;
-
-    const matched = modes.find((mode) => mode.id === value || mode.activation?.type === 'attribute' && mode.activation.value === value);
-    if (matched) return matched.id;
-  }
-
-  return DEFAULT_MODE_ID;
+  const onBody =
+    activation.target === 'body' || (activation.target === 'any' && seenOn.get(JSON.stringify(activation)) === 'body');
+  const element = onBody ? document.body : document.documentElement;
+  if (activation.type === 'class') element.classList.add(activation.value);
+  else element.setAttribute(activation.name, activation.value);
 }
 
-export function applyWebsiteMode(document: ThemeDocument, modeId: string): void {
-  const mode = getMode(document, modeId);
-  if (!mode) return;
+/** `onModeChange` runs before the next paint; `onStyleChange` is debounced. */
+export function watchWebsiteTheme(onModeChange: () => void, onStyleChange: () => void): () => void {
+  let timeout: number | undefined;
+  const schedule = () => {
+    window.clearTimeout(timeout);
+    timeout = window.setTimeout(onStyleChange, 120);
+  };
+  const modeChanged = () => {
+    onModeChange();
+    schedule();
+  };
 
-  isApplyingWebsiteMode = true;
+  const attributes = new MutationObserver(modeChanged);
+  const styles = new MutationObserver(schedule);
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
 
-  try {
-    clearKnownActivations(document.modes, mode.activation);
-    applyActivation(mode.activation);
-  } finally {
-    window.setTimeout(() => {
-      isApplyingWebsiteMode = false;
-    }, 0);
+  for (const element of [document.documentElement, document.body]) {
+    // Sites invent their own data attributes, so watch them all but skip style, which WindPanel writes.
+    if (element) attributes.observe(element, { attributes: true, attributeFilter: attributeNames(element) });
   }
+  if (document.head) {
+    styles.observe(document.head, { childList: true, characterData: true, subtree: true });
+    // A stylesheet link is in the DOM before its rules are.
+    document.head.addEventListener('load', schedule, true);
+  }
+  media.addEventListener('change', modeChanged);
+
+  return () => {
+    window.clearTimeout(timeout);
+    attributes.disconnect();
+    styles.disconnect();
+    document.head?.removeEventListener('load', schedule, true);
+    media.removeEventListener('change', modeChanged);
+  };
 }
 
-export function readComputedThemeValues(): ThemeValues {
-  const rootStyle = getComputedStyle(document.documentElement);
-  const bodyStyle = document.body ? getComputedStyle(document.body) : undefined;
+function attributeNames(element: Element): string[] {
+  const own = element.getAttributeNames().filter((name) => name.startsWith('data-'));
+  return [...new Set(['class', ...THEME_ATTRIBUTE_NAMES, ...own])];
+}
+
+function readModesFromStyleSheets(): ThemeModeDefinition[] {
+  const modes = new Map<string, ThemeModeDefinition>();
+
+  const readRules = (rules: CSSRuleList, media?: string): void => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSStyleRule) {
+        readStyleRule(rule, media, modes);
+      } else if (rule instanceof CSSMediaRule) {
+        const query = rule.media.mediaText;
+        if (query.includes('prefers-color-scheme')) readRules(rule.cssRules, query);
+        else if (window.matchMedia(query).matches) readRules(rule.cssRules, media);
+      } else if (rule instanceof CSSImportRule) {
+        readSheet(rule.styleSheet);
+      } else if ('cssRules' in rule) {
+        readRules((rule as CSSGroupingRule).cssRules, media);
+      }
+    }
+  };
+  const readSheet = (sheet: CSSStyleSheet | null): void => {
+    try {
+      if (sheet && !sheet.disabled) readRules(sheet.cssRules);
+    } catch {
+      // Cross-origin stylesheets can't be read. Computed styles remain the fallback.
+    }
+  };
+
+  for (const sheet of [...Array.from(document.styleSheets), ...(document.adoptedStyleSheets ?? [])]) readSheet(sheet);
+
+  return Array.from(modes.values()).filter((mode) => mode.id === DEFAULT_MODE_ID || isPageMode(mode));
+}
+
+function readStyleRule(rule: CSSStyleRule, media: string | undefined, modes: Map<string, ThemeModeDefinition>): void {
+  const values = readCustomProperties(rule.style);
+  if (!hasThemeVariable(values)) return;
+
+  const infos = splitTopLevel(rule.selectorText, ',').flatMap((selector) => readRootSelector(selector, media) ?? []);
+  const primary = infos.find((info) => info.id === DEFAULT_MODE_ID) ?? infos[0];
+  if (!primary) return;
+
+  const existing = modes.get(primary.id);
+  const mode: ThemeModeDefinition = existing ?? { ...primary, aliases: [], values: {}, source: 'css-rule' };
+  Object.assign(mode.values, values);
+
+  // `:root, .light` and `.dark, [data-theme="dark"]` are one mode with several switches.
+  for (const { activation } of infos) {
+    if (!activation) continue;
+    const key = JSON.stringify(activation);
+    if (matchesOn(document.documentElement, activation)) seenOn.set(key, 'html');
+    else if (matchesOn(document.body, activation)) seenOn.set(key, 'body');
+    if (activationsOf(mode).some((known) => JSON.stringify(known) === key)) continue;
+
+    if (!mode.activation) mode.activation = activation;
+    else if (preference(activation) > preference(mode.activation)) {
+      mode.aliases?.push(mode.activation);
+      mode.activation = activation;
+    } else mode.aliases?.push(activation);
+  }
+
+  modes.set(primary.id, mode);
+}
+
+function preference(activation: ThemeActivation): number {
+  if (seenOn.has(JSON.stringify(activation))) return 2;
+  return activation.type === 'attribute' &&
+    activationElements(activation).some((el) => el.hasAttribute(activation.name))
+    ? 1
+    : 0;
+}
+
+/** Tells a theme mode from a component that restyles a couple of tokens for itself. */
+function isPageMode(mode: ThemeModeDefinition): boolean {
+  if (mode.values.background && mode.values.foreground) return true;
+  if (activationsOf(mode).some(activationMatches)) return true;
+  return (
+    Boolean(mode.values.primary) &&
+    activationsOf(mode).some(
+      (item) =>
+        item.type === 'attribute' ||
+        item.type === 'media' ||
+        (item.type === 'class' && /theme|dark|light/i.test(item.value)),
+    )
+  );
+}
+
+function readComputedThemeValues(modes: readonly ThemeModeDefinition[]): ThemeValues {
+  const style = getComputedStyle(document.body ?? document.documentElement);
   const values: ThemeValues = {};
 
-  for (const variable of THEME_VARIABLES) {
-    const name = cssVariableName(variable);
-    const value = bodyStyle?.getPropertyValue(name).trim() || rootStyle.getPropertyValue(name).trim();
+  for (const variable of new Set([...THEME_VARIABLES, ...modes.flatMap((mode) => Object.keys(mode.values))])) {
+    const value = style.getPropertyValue(cssVariableName(variable)).trim();
     if (value) values[variable] = value;
   }
 
   return values;
 }
 
-export function watchWebsiteThemeChanges(onChange: () => void): () => void {
-  let timeout: number | undefined;
-  const observers: MutationObserver[] = [];
-  const schedule = () => {
-    if (isApplyingWebsiteMode) return;
-
-    window.clearTimeout(timeout);
-    timeout = window.setTimeout(() => {
-      if (!isApplyingWebsiteMode) onChange();
-    }, 120);
-  };
-
-  const observeAttributes = (target: Element | null) => {
-    if (!target) return;
-
-    const observer = new MutationObserver(schedule);
-    observer.observe(target, {
-      attributes: true,
-      attributeFilter: ['class', ...THEME_ATTRIBUTE_NAMES],
-    });
-    observers.push(observer);
-  };
-
-  observeAttributes(document.documentElement);
-  observeAttributes(document.body);
-
-  if (document.head) {
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.head, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-    });
-    observers.push(observer);
-  }
-
-  const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-  media?.addEventListener?.('change', schedule);
-
-  return () => {
-    window.clearTimeout(timeout);
-    for (const observer of observers) observer.disconnect();
-    media?.removeEventListener?.('change', schedule);
-  };
-}
-
-function readThemeModesFromCssRules(): ThemeModeDefinition[] {
-  const modes = new Map<string, ModeAccumulator>();
-
-  const readRuleList = (rules: CSSRuleList): void => {
-    for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSStyleRule) {
-        readStyleRule(rule, modes);
-        continue;
-      }
-
-      if ('cssRules' in rule) {
-        try {
-          readRuleList((rule as CSSGroupingRule).cssRules);
-        } catch {
-          // Some browser-generated or cross-origin rule groups are inaccessible.
-        }
-      }
-    }
-  };
-
-  for (const sheet of Array.from(document.styleSheets)) {
-    try {
-      if (sheet.cssRules) readRuleList(sheet.cssRules);
-    } catch {
-      // Cross-origin stylesheets are allowed to be unreadable. Computed styles remain the fallback.
-    }
-  }
-
-  return Array.from(modes.values())
-    .filter((mode) => hasRequiredThemeVariables(mode.values))
-    .map(({ selectorSet, ...mode }) => ({
-      ...mode,
-      selector: Array.from(selectorSet).join(', ') || mode.selector,
-    }));
-}
-
-function readStyleRule(rule: CSSStyleRule, modes: Map<string, ModeAccumulator>): void {
-  const values = readCustomProperties(rule.style);
-  if (Object.keys(values).length === 0) return;
-  if (!hasAnyThemeVariable(values)) return;
-
-  for (const selector of splitSelectorList(rule.selectorText)) {
-    const selectorInfo = inferSelectorInfo(selector, new Set(modes.keys()));
-    const existing = modes.get(selectorInfo.id);
-
-    if (existing) {
-      Object.assign(existing.values, values);
-      existing.selectorSet.add(selectorInfo.selector);
-      continue;
-    }
-
-    modes.set(selectorInfo.id, {
-      id: selectorInfo.id,
-      label: selectorInfo.label,
-      selector: selectorInfo.selector,
-      selectorSet: new Set([selectorInfo.selector]),
-      activation: selectorInfo.activation,
-      values: { ...values },
-      source: 'css-rule',
-    });
-  }
-}
-
-function hasAnyThemeVariable(values: ThemeValues): boolean {
-  const themeVariables = new Set(THEME_VARIABLES);
-  return Object.keys(values).some((variable) => themeVariables.has(variable as (typeof THEME_VARIABLES)[number]));
-}
-
 function readCustomProperties(style: CSSStyleDeclaration): ThemeValues {
   const values: ThemeValues = {};
 
-  for (let index = 0; index < style.length; index += 1) {
-    const property = style.item(index);
-    if (!property.startsWith('--')) continue;
-
-    const variable = normalizeVariableName(property);
-    values[variable] = style.getPropertyValue(property).trim();
+  for (const property of Array.from(style)) {
+    if (!property.startsWith('--') || property.startsWith('--tw-')) continue;
+    values[normalizeVariableName(property)] = style.getPropertyValue(property).trim();
   }
 
   return values;
 }
 
-function upsertMode(modes: ThemeModeDefinition[], mode: ThemeModeDefinition): void {
-  const existing = modes.find((item) => item.id === mode.id);
-
-  if (existing) {
-    existing.values = {
-      ...mode.values,
-      ...existing.values,
-    };
-    existing.selector = existing.selector || mode.selector;
-  } else {
-    modes.push(mode);
-  }
+function emptyDocument(): ThemeDocument {
+  return { version: 1, variables: [], modes: [], activeModeId: DEFAULT_MODE_ID, updatedAt: Date.now() };
 }
 
-function withoutEmptyValues(values: ThemeValues): ThemeValues {
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim().length > 0));
-}
-
-function normalizeModeSelector(mode: ThemeModeDefinition): ThemeModeDefinition {
-  return {
-    ...mode,
-    selector: mode.selector || (mode.id === DEFAULT_MODE_ID ? ':root' : `.${mode.id}`),
-  };
+function activationsOf(mode: ThemeModeDefinition): ThemeActivation[] {
+  return [...(mode.activation ? [mode.activation] : []), ...(mode.aliases ?? [])];
 }
 
 function activationMatches(activation: ThemeActivation): boolean {
-  if (activation.type === 'class') {
-    return getActivationElement(activation.target).classList.contains(activation.value);
-  }
+  if (activation.type === 'media') return window.matchMedia(activation.query).matches;
+  return activationElements(activation).some((element) => matchesOn(element, activation));
+}
 
-  if (activation.type === 'attribute') {
-    return getActivationElement(activation.target).getAttribute(activation.name) === activation.value;
-  }
+function activationElements(activation: ThemeActivation): HTMLElement[] {
+  const target = activation.type === 'class' || activation.type === 'attribute' ? activation.target : 'any';
+  const elements: (HTMLElement | null)[] = [];
+  if (target !== 'body') elements.push(document.documentElement);
+  if (target !== 'html') elements.push(document.body);
+  return elements.filter((element): element is HTMLElement => Boolean(element));
+}
 
-  if (activation.type === 'media') {
-    return window.matchMedia?.(activation.query).matches || false;
-  }
+function matchesOn(element: HTMLElement | null, activation: ThemeActivation): boolean {
+  if (!element) return false;
+  if (activation.type === 'class') return element.classList.contains(activation.value);
+  if (activation.type === 'attribute') return element.getAttribute(activation.name) === activation.value;
+  if (activation.type === 'media') return false;
 
   try {
-    return document.documentElement.matches(activation.selector) || Boolean(document.body?.matches(activation.selector));
+    return element.matches(activation.selector);
   } catch {
     return false;
-  }
-}
-
-function clearKnownActivations(modes: readonly ThemeModeDefinition[], selected?: ThemeActivation): void {
-  for (const mode of modes) {
-    const activation = mode.activation;
-    if (!activation) continue;
-
-    if (activation.type === 'class') {
-      const element = getActivationElement(activation.target);
-      element.classList.remove(activation.value);
-      removeEmptyClassAttribute(element);
-      continue;
-    }
-
-    if (activation.type === 'attribute') {
-      const element = getActivationElement(activation.target);
-      if (!selected || selected.type !== 'attribute' || selected.target === activation.target && selected.name === activation.name) {
-        element.removeAttribute(activation.name);
-      }
-    }
-  }
-}
-
-function applyActivation(activation: ThemeActivation | undefined): void {
-  if (!activation) return;
-
-  if (activation.type === 'class') {
-    getActivationElement(activation.target).classList.add(activation.value);
-    return;
-  }
-
-  if (activation.type === 'attribute') {
-    getActivationElement(activation.target).setAttribute(activation.name, activation.value);
-  }
-}
-
-function getActivationElement(target: 'html' | 'body'): HTMLElement {
-  return target === 'body' && document.body ? document.body : document.documentElement;
-}
-
-function removeEmptyClassAttribute(element: Element): void {
-  if (!element.getAttribute('class')) {
-    element.removeAttribute('class');
   }
 }

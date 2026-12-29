@@ -1,13 +1,12 @@
 import {
   DEFAULT_MODE_ID,
-  THEME_VARIABLES,
   collectVariablesFromModes,
   createDefaultMode,
   createModeId,
   cssVariableName,
+  hasThemeVariable,
   modeLabelFromId,
   normalizeVariableName,
-  uniqueModeId,
   type ThemeActivation,
   type ThemeDocument,
   type ThemeModeDefinition,
@@ -29,282 +28,263 @@ export type ThemeParseResult = {
 type ParsedBlock = {
   selector: string;
   body: string;
-  start: number;
   bodyStart: number;
+  media?: string;
 };
 
-type SelectorInfo = {
+export type SelectorInfo = {
   id: string;
   label: string;
   selector: string;
   activation?: ThemeActivation;
 };
 
-export function serializeThemeDocument(document: ThemeDocument, modeId?: string): string {
-  const variables = document.variables.length > 0 ? document.variables : [...THEME_VARIABLES];
-  const modes = modeId ? document.modes.filter((mode) => mode.id === modeId) : document.modes;
+const DARK_MEDIA = /prefers-color-scheme:\s*dark/i;
+const LIGHT_MEDIA = /prefers-color-scheme:\s*light/i;
+/** At-rules that can wrap theme selectors. Everything else (@theme, @utility, @keyframes) is skipped. */
+const WRAPPING_AT_RULE = /^@(?:media|layer|supports|container|scope)\b/i;
 
+export function serializeThemeDocument(document: ThemeDocument, modeId?: string): string {
+  return serializeModes(
+    modeId ? document.modes.filter((mode) => mode.id === modeId) : document.modes,
+    document.variables,
+  );
+}
+
+/** Only the given values, under each mode's own selector. */
+export function serializeOverrides(document: ThemeDocument, overrides: Record<string, ThemeValues>): string {
+  const modes = document.modes
+    .filter((mode) => Object.values(overrides[mode.id] ?? {}).some((value) => value.trim()))
+    .map((mode) => ({ ...mode, values: overrides[mode.id] ?? {} }));
+  return serializeModes(modes, document.variables);
+}
+
+function serializeModes(modes: readonly ThemeModeDefinition[], variables: readonly string[]): string {
   return modes
     .map((mode) => {
       const declarations = variables
-        .map((variable) => {
-          const value = mode.values[variable]?.trim();
-          return value ? `  ${cssVariableName(variable)}: ${value};` : '';
-        })
-        .filter(Boolean)
+        .filter((variable) => mode.values[variable]?.trim())
+        .map((variable) => `  ${cssVariableName(variable)}: ${mode.values[variable]?.trim()};`)
         .join('\n');
+      const rule = `${mode.selector || ':root'} {\n${declarations}\n}`;
 
-      return `${mode.selector || ':root'} {\n${declarations}\n}`;
+      if (mode.activation?.type !== 'media') return rule;
+      return `@media ${mode.activation.query} {\n${rule.replace(/^/gm, '  ')}\n}`;
     })
     .join('\n\n');
 }
 
 export function parseThemeCss(input: string): ThemeParseResult {
   const errors: ThemeParseError[] = [];
-  const blocks = collectBlocks(input, errors);
-  const existingIds = new Set<string>();
   const modes: ThemeModeDefinition[] = [];
 
-  for (const block of blocks) {
-    if (block.selector.startsWith('@')) {
-      continue;
-    }
-
+  for (const block of collectBlocks(input, errors)) {
     const values = parseDeclarations(input, block, errors);
-    if (Object.keys(values).length === 0) continue;
+    if (!hasThemeVariable(values)) continue;
 
-    const selectorInfo = inferSelectorInfo(block.selector, existingIds);
-    existingIds.add(selectorInfo.id);
-    modes.push({
-      id: selectorInfo.id,
-      label: selectorInfo.label,
-      selector: selectorInfo.selector,
-      activation: selectorInfo.activation,
-      values,
-      source: 'user',
-    });
+    const info = inferSelectorInfo(block.selector, block.media);
+    const existing = modes.find((mode) => mode.id === info.id);
+    if (existing) Object.assign(existing.values, values);
+    else modes.push({ ...info, values, source: 'user' });
   }
 
-  const normalizedModes = modes.length > 0 ? modes : [createDefaultMode()];
-  if (modes.length === 0 && input.trim().length > 0 && errors.length === 0) {
+  if (modes.length === 0 && input.trim() && errors.length === 0) {
     errors.push({
-      message: 'No valid theme selector blocks were found.',
+      message: 'No theme variables found. Paste blocks such as :root { --background: … }.',
       snippet: input.trim().slice(0, 160),
       line: 1,
       column: 1,
     });
   }
-  const activeModeId = normalizedModes.some((mode) => mode.id === DEFAULT_MODE_ID)
-    ? DEFAULT_MODE_ID
-    : normalizedModes[0]?.id || DEFAULT_MODE_ID;
+
+  const found = modes.length > 0 ? modes : [createDefaultMode()];
 
   return {
     document: {
       version: 1,
-      variables: collectVariablesFromModes(normalizedModes),
-      modes: normalizedModes,
-      activeModeId,
+      variables: collectVariablesFromModes(found),
+      modes: found,
+      activeModeId: (found.find((mode) => mode.id === DEFAULT_MODE_ID) ?? found[0])?.id ?? DEFAULT_MODE_ID,
       updatedAt: Date.now(),
     },
     errors,
   };
 }
 
-export function inferSelectorInfo(selector: string, existingIds: ReadonlySet<string> = new Set()): SelectorInfo {
-  const selectors = splitSelectorList(selector);
-  const preferred = selectors[0]?.trim() || ':root';
-  const defaultSelector = selectors.find((item) => /^(?::root|html|body)$/i.test(item.trim()));
+/**
+ * Describes the mode a selector stands for when it targets the page root.
+ * Returns undefined for selectors that style something inside the page, such as `.dark .card`.
+ */
+export function readRootSelector(selector: string, media?: string): SelectorInfo | undefined {
+  const unwrapped = selector
+    .trim()
+    .replace(/^:(?:is|where)\(([^(),]+)\)$/i, '$1')
+    .replace(/^(.+?)\s+body$/i, '$1')
+    .trim();
+  const base = /^(?::root|html|body)(?::not\([^)]*\))?$/i.test(unwrapped);
 
-  if (defaultSelector) {
-    return {
-      id: DEFAULT_MODE_ID,
-      label: 'Light',
-      selector: defaultSelector.trim(),
-    };
-  }
+  if (base && media && DARK_MEDIA.test(media)) return systemMode('dark', unwrapped, media);
+  if (base && media && LIGHT_MEDIA.test(media)) return systemMode('light', unwrapped, media);
+  if (base) return { id: DEFAULT_MODE_ID, label: 'Light', selector: unwrapped };
+  if (/[\s>+~]/.test(unwrapped.replace(/\[[^\]]*\]/g, ''))) return undefined;
 
-  const attributeMatch = preferred.match(
-    /\b(html|body)?\s*\[\s*(data-theme|data-mode|data-color-scheme|theme)\s*=\s*["']?([^"'\]\s]+)["']?\s*\]/i,
+  const match = unwrapped.match(
+    /^(:root|html|body)?(?:\.([\w-]+)|\[\s*(data-[\w-]+|theme|class)\s*[~|^$*]?=\s*["']?([^"'\]]+?)["']?\s*(?:[is]\s*)?\])$/i,
   );
 
-  if (attributeMatch) {
-    const target = (attributeMatch[1]?.toLowerCase() || 'html') as 'html' | 'body';
-    const name = attributeMatch[2];
-    const value = attributeMatch[3];
-    const id = uniqueModeId(value, existingIds);
+  if (match) {
+    const scope = match[1]?.toLowerCase();
+    const target = scope === 'body' ? 'body' : scope ? 'html' : 'any';
+    const className = match[2] ?? (match[3]?.toLowerCase() === 'class' ? match[4] : undefined);
+    const value = className ?? match[4] ?? '';
+    const id = createModeId(value);
 
     return {
       id,
       label: modeLabelFromId(id),
-      selector: preferred,
-      activation: {
-        type: 'attribute',
-        target,
-        name,
-        value,
-      },
+      selector: unwrapped,
+      activation: className
+        ? { type: 'class', target, value: className }
+        : { type: 'attribute', target, name: match[3] ?? 'data-theme', value },
     };
   }
 
-  const classMatch = preferred.match(/\b(html|body)?\s*\.([_a-zA-Z]+[_a-zA-Z0-9-]*)/);
+  if (!/^(?::root|html|body|\.|\[)/i.test(unwrapped) || /::|:(?!root|not|is|where)/i.test(unwrapped)) return undefined;
 
-  if (classMatch) {
-    const target = (classMatch[1]?.toLowerCase() || 'html') as 'html' | 'body';
-    const value = classMatch[2];
-    const id = uniqueModeId(value, existingIds);
+  const id = createModeId(unwrapped);
+  return { id, label: modeLabelFromId(id), selector: unwrapped, activation: { type: 'selector', selector: unwrapped } };
+}
 
-    return {
-      id,
-      label: modeLabelFromId(id),
-      selector: preferred,
-      activation: {
-        type: 'class',
-        target,
-        value,
-      },
-    };
-  }
+export function inferSelectorInfo(selector: string, media?: string): SelectorInfo {
+  const infos = splitTopLevel(selector, ',')
+    .map((item) => readRootSelector(item, media))
+    .filter((info): info is SelectorInfo => Boolean(info));
+  const preferred = infos.find((info) => info.id === DEFAULT_MODE_ID) ?? infos[0];
+  if (preferred) return preferred;
 
-  const id = uniqueModeId(createModeId(preferred), existingIds);
-
+  const id = createModeId(selector);
   return {
     id,
     label: modeLabelFromId(id),
-    selector: preferred,
-    activation: {
-      type: 'selector',
-      selector: preferred,
-    },
+    selector: selector.trim(),
+    activation: { type: 'selector', selector: selector.trim() },
   };
 }
 
-export function splitSelectorList(selector: string): string[] {
-  const selectors: string[] = [];
+/** Splits on a separator, ignoring the ones inside quotes, brackets or parentheses. */
+export function splitTopLevel(text: string, separator: ',' | ';'): string[] {
+  const parts: string[] = [];
   let depth = 0;
-  let quote: string | undefined;
+  let quote = '';
   let start = 0;
 
-  for (let index = 0; index < selector.length; index += 1) {
-    const char = selector[index];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
 
     if (quote) {
-      if (char === quote && selector[index - 1] !== '\\') quote = undefined;
-      continue;
-    }
-
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-
-    if (char === '(' || char === '[') depth += 1;
-    if (char === ')' || char === ']') depth = Math.max(0, depth - 1);
-
-    if (char === ',' && depth === 0) {
-      selectors.push(selector.slice(start, index).trim());
+      if (char === quote && text[index - 1] !== '\\') quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '(' || char === '[') depth += 1;
+    else if (char === ')' || char === ']') depth = Math.max(0, depth - 1);
+    else if (char === separator && depth === 0) {
+      parts.push(text.slice(start, index));
       start = index + 1;
     }
   }
 
-  selectors.push(selector.slice(start).trim());
-  return selectors.filter(Boolean);
+  parts.push(text.slice(start));
+  return separator === ',' ? parts.map((part) => part.trim()).filter(Boolean) : parts;
 }
 
-function collectBlocks(input: string, errors: ThemeParseError[], offset = 0): ParsedBlock[] {
-  const blocks: ParsedBlock[] = [];
-  let cursor = 0;
+function systemMode(scheme: 'dark' | 'light', selector: string, media: string): SelectorInfo {
+  return {
+    id: `system-${scheme}`,
+    label: `System ${scheme}`,
+    selector,
+    activation: { type: 'media', query: media },
+  };
+}
 
-  while (cursor < input.length) {
-    const open = input.indexOf('{', cursor);
-    if (open === -1) {
-      const tail = input.slice(cursor).trim();
-      if (tail) {
-        errors.push(createError(input, offset + cursor, 'Theme text outside a selector block.', tail));
+function collectBlocks(source: string, errors: ThemeParseError[]): ParsedBlock[] {
+  // Comments become spaces of the same length, so reported positions still match the source.
+  const input = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
+  return readBlocks(input, 0, input.length, undefined);
+
+  function readBlocks(text: string, from: number, to: number, media: string | undefined): ParsedBlock[] {
+    const blocks: ParsedBlock[] = [];
+    let cursor = from;
+
+    while (cursor < to) {
+      // Skip statements without a block, such as @import "tailwindcss";
+      const statement = text.slice(cursor, to).match(/^\s*@[^{};]*;/);
+      if (statement) {
+        cursor += statement[0].length;
+        continue;
       }
-      break;
+
+      const open = text.indexOf('{', cursor);
+      if (open === -1 || open >= to) {
+        const tail = text.slice(cursor, to).trim();
+        if (tail) errors.push(createError(source, cursor, 'Theme text outside a selector block.', tail));
+        break;
+      }
+
+      const selector = text.slice(cursor, open).trim();
+      const close = findMatchingBrace(text, open);
+
+      if (selector.includes('}')) {
+        errors.push(createError(source, cursor, 'Unexpected closing brace before a selector.', selector));
+      } else if (!selector) {
+        errors.push(createError(source, open, 'Missing selector before a block.', text.slice(open, open + 40)));
+      }
+
+      if (close === -1) {
+        errors.push(createError(source, open, 'Missing closing brace for a block.', text.slice(open, open + 80)));
+        break;
+      }
+
+      if (WRAPPING_AT_RULE.test(selector)) {
+        const query = selector.match(/^@media\s+(.+)$/is)?.[1]?.trim();
+        blocks.push(...readBlocks(text, open + 1, close, query ?? media));
+      } else if (!selector.startsWith('@')) {
+        blocks.push({ selector, body: text.slice(open + 1, close), bodyStart: open + 1, media });
+      }
+
+      cursor = close + 1;
     }
 
-    const selector = input.slice(cursor, open).trim();
-    const close = findMatchingBrace(input, open);
-
-    if (selector.includes('}')) {
-      errors.push(createError(input, offset + cursor, 'Unexpected closing brace before selector block.', selector));
-    }
-
-    if (!selector) {
-      errors.push(createError(input, offset + open, 'Missing selector before block.', input.slice(open, open + 40)));
-    }
-
-    if (close === -1) {
-      errors.push(createError(input, offset + open, 'Missing closing brace for selector block.', input.slice(open, open + 80)));
-      break;
-    }
-
-    const body = input.slice(open + 1, close);
-
-    if (selector.trim().startsWith('@')) {
-      blocks.push(...collectBlocks(body, errors, offset + open + 1));
-    } else {
-      blocks.push({
-        selector,
-        body,
-        start: offset + cursor,
-        bodyStart: offset + open + 1,
-      });
-    }
-
-    cursor = close + 1;
+    return blocks;
   }
-
-  return blocks;
 }
 
 function parseDeclarations(source: string, block: ParsedBlock, errors: ThemeParseError[]): ThemeValues {
   const values: ThemeValues = {};
-  let segmentStart = 0;
+  let position = block.bodyStart;
 
-  for (let index = 0; index <= block.body.length; index += 1) {
-    if (index < block.body.length && block.body[index] !== ';') continue;
+  for (const segment of splitTopLevel(block.body, ';')) {
+    const declaration = segment.trim();
+    const start = position + segment.length - segment.trimStart().length;
+    position += segment.length + 1;
+    if (!declaration.startsWith('--')) continue;
 
-    const rawSegment = block.body.slice(segmentStart, index);
-    const segment = stripComments(rawSegment).trim();
-
-    if (segment) {
-      const colon = segment.indexOf(':');
-
-      if (colon === -1) {
-        if (segment.includes('--')) {
-          errors.push(
-            createError(
-              source,
-              block.bodyStart + segmentStart,
-              'Invalid custom property declaration.',
-              rawSegment.trim(),
-            ),
-          );
-        }
-      } else {
-        const name = normalizeVariableName(segment.slice(0, colon));
-        const value = segment.slice(colon + 1).trim();
-
-        if (segment.slice(0, colon).trim().startsWith('--')) {
-          if (!name || !value) {
-            errors.push(
-              createError(
-                source,
-                block.bodyStart + segmentStart,
-                'Custom property declarations need both a name and a value.',
-                rawSegment.trim(),
-              ),
-            );
-          } else {
-            values[name] = value;
-          }
-        }
-      }
+    const colon = declaration.indexOf(':');
+    if (colon === -1) {
+      errors.push(createError(source, start, 'This variable has no colon and value.', declaration));
+      continue;
     }
 
-    segmentStart = index + 1;
+    const name = normalizeVariableName(declaration.slice(0, colon));
+    const value = declaration.slice(colon + 1).trim();
+
+    if (!name || !value) {
+      errors.push(createError(source, start, 'A variable needs both a name and a value.', declaration));
+    } else if (/\n\s*--[\w-]+\s*:/.test(value)) {
+      errors.push(
+        createError(source, start, 'A semicolon is missing at the end of this line.', declaration.split('\n')[0] ?? ''),
+      );
+    } else {
+      values[name] = value;
+    }
   }
 
   return values;
@@ -312,40 +292,16 @@ function parseDeclarations(source: string, block: ParsedBlock, errors: ThemePars
 
 function findMatchingBrace(input: string, open: number): number {
   let depth = 0;
-  let quote: string | undefined;
-  let inComment = false;
+  let quote = '';
 
   for (let index = open; index < input.length; index += 1) {
-    const char = input[index];
-    const next = input[index + 1];
-
-    if (inComment) {
-      if (char === '*' && next === '/') {
-        inComment = false;
-        index += 1;
-      }
-      continue;
-    }
+    const char = input.charAt(index);
 
     if (quote) {
-      if (char === quote && input[index - 1] !== '\\') quote = undefined;
-      continue;
-    }
-
-    if (char === '/' && next === '*') {
-      inComment = true;
-      index += 1;
-      continue;
-    }
-
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-
-    if (char === '{') depth += 1;
-
-    if (char === '}') {
+      if (char === quote && input[index - 1] !== '\\') quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
       depth -= 1;
       if (depth === 0) return index;
     }
@@ -354,27 +310,13 @@ function findMatchingBrace(input: string, open: number): number {
   return -1;
 }
 
-function stripComments(value: string): string {
-  return value.replace(/\/\*[\s\S]*?\*\//g, '');
-}
-
 function createError(source: string, index: number, message: string, snippet: string): ThemeParseError {
-  const position = getLineColumn(source, index);
+  const lines = source.slice(0, Math.max(0, index)).split(/\r?\n/);
 
   return {
     message,
     snippet: snippet.trim().slice(0, 160),
-    line: position.line,
-    column: position.column,
-  };
-}
-
-function getLineColumn(source: string, index: number): { line: number; column: number } {
-  const prefix = source.slice(0, Math.max(0, index));
-  const lines = prefix.split(/\r?\n/);
-
-  return {
     line: lines.length,
-    column: lines[lines.length - 1].length + 1,
+    column: (lines.at(-1)?.length ?? 0) + 1,
   };
 }

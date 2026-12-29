@@ -1,6 +1,6 @@
 # WindPanel Specification
 
-Last updated: 2026-05-21
+Last updated: 2026-12-29
 
 ## 1. Project Context
 
@@ -102,7 +102,7 @@ The panel must:
 - [x] Have rounded edges and margin from the screen edge instead of a full-height hard edge.
 - [x] Fit desktop and mobile widths without overflowing text or controls.
 - [x] Respect reduced-motion preferences.
-- [ ] Keep panel styles isolated from page styles.
+- [x] Keep panel styles isolated from page styles.
 
 ## 5. Core Concepts
 
@@ -121,7 +121,7 @@ Examples:
 Checklist:
 
 - [x] Maintain a known shadcn/Tailwind variable list.
-- [ ] Support discovering additional custom properties from theme rules.
+- [x] Support discovering additional custom properties from theme rules.
 - [ ] Track whether each variable is color, radius, typography, border, chart, background, or miscellaneous.
 - [ ] Track whether the variable came from known defaults, CSS rule discovery, or user addition.
 - [ ] Allow users to add variables manually.
@@ -135,10 +135,18 @@ A theme mode is a selector state that defines a set of variable values.
 Examples:
 
 ```css
-:root { --background: oklch(1 0 0); }
-.dark { --background: oklch(0.153 0.006 107.1); }
-[data-theme="dark"] { --background: oklch(0.153 0.006 107.1); }
-[data-theme="sepia"] { --background: oklch(0.94 0.04 90); }
+:root {
+  --background: oklch(1 0 0);
+}
+.dark {
+  --background: oklch(0.153 0.006 107.1);
+}
+[data-theme='dark'] {
+  --background: oklch(0.153 0.006 107.1);
+}
+[data-theme='sepia'] {
+  --background: oklch(0.94 0.04 90);
+}
 ```
 
 Checklist:
@@ -182,16 +190,16 @@ Detection should use multiple sources:
 - [x] Computed styles on `document.documentElement`.
 - [x] Computed styles on `document.body`.
 - [x] Accessible CSS rules from `document.styleSheets`.
-- [ ] Inline `<style>` tags.
-- [ ] Constructed stylesheets where available.
+- [x] Inline `<style>` tags.
+- [x] Constructed stylesheets where available.
 - [x] `html` and `body` class names.
 - [x] `html` and `body` attributes such as `data-theme`, `data-mode`, `data-color-scheme`, and `theme`.
 - [x] `matchMedia('(prefers-color-scheme: dark)')` when the site uses system mode.
 
 Detection algorithm checklist:
 
-- [x] Require a complete shadcn/Tailwind theme block before treating a selector as a mode.
-- [x] Include shadow tokens in the required theme surface.
+- [x] Require `background`, `foreground` and `primary` for a theme. Other modes may define only part of it and inherit the rest.
+- [x] Treat shadow, chart and sidebar tokens as optional: a stock shadcn theme has no shadows.
 - [x] Read the active website mode from `html` and `body` before reading values.
 - [x] Treat the actual current `html` or `body` selector state as the source of truth.
 - [x] Detect selector patterns from accessible CSS rules that declare custom properties.
@@ -201,24 +209,24 @@ Detection algorithm checklist:
 - [x] Catch and ignore `SecurityError` from cross-origin stylesheets without failing the whole scan.
 - [x] Use computed styles as a fallback when CSS rules are inaccessible.
 - [x] Keep mode discovery separate from active-mode detection.
-- [ ] Do not mutate the website when discovering inactive modes unless there is no safer fallback.
+- [x] Do not mutate the website when discovering inactive modes.
 - [ ] If probing is necessary, make it temporary, hidden, and guarded against observers.
 - [x] Remove debug logging from detection paths.
 
 Mode selector examples to support:
 
-- [ ] `:root`
-- [ ] `html`
-- [ ] `body`
-- [ ] `.dark`
-- [ ] `html.dark`
-- [ ] `body.dark`
-- [ ] `[data-theme="dark"]`
-- [ ] `html[data-theme="dark"]`
-- [ ] `body[data-theme="dark"]`
-- [ ] `[data-mode="dark"]`
-- [ ] `[data-theme="sepia"]`
-- [ ] Multiple selectors in one rule, such as `:root, .light`.
+- [x] `:root`
+- [x] `html`
+- [x] `body`
+- [x] `.dark`
+- [x] `html.dark`
+- [x] `body.dark`
+- [x] `[data-theme="dark"]`
+- [x] `html[data-theme="dark"]`
+- [x] `body[data-theme="dark"]`
+- [x] `[data-mode="dark"]`
+- [x] `[data-theme="sepia"]`
+- [x] Multiple selectors in one rule, such as `:root, .light`.
 
 ## 7. Active Mode Synchronization
 
@@ -228,13 +236,13 @@ Checklist:
 
 - [x] Observe `html` and `body` class changes.
 - [x] Observe `html` and `body` attribute changes.
-- [x] Observe `style` changes on `html` and `body`.
+- [x] Ignore `style` changes on `html` and `body`: that is where WindPanel writes.
 - [x] Observe relevant style/link changes in `document.head`.
 - [x] Listen to `prefers-color-scheme` changes when system mode is detected.
 - [x] Continue synchronization while the panel is mounted.
 - [x] Debounce detection to avoid excessive recomputation.
 - [x] Avoid feedback loops when WindPanel itself applies a mode.
-- [x] Keep an internal `isApplyingMode` guard for panel-initiated changes.
+- [x] Follow the page's own state rather than guarding panel-initiated changes with a flag.
 - [x] If the website changes mode externally, update the panel segment and values.
 - [x] If the panel changes mode, update the website's actual selector target.
 - [x] Preserve unrelated classes and attributes on `html` and `body`.
@@ -245,33 +253,31 @@ Activation behavior checklist:
 - [x] If the site uses `body.dark`, toggle only `body.classList`.
 - [x] If the site uses `[data-theme="dark"]`, set the detected attribute on the detected target.
 - [x] If multiple activation targets exist, choose the highest-confidence current source.
-- [ ] If no activation target is known, apply only variable overrides and show the mode as custom/manual.
+- [x] If the page cannot switch to a mode itself (system or pasted modes), preview it by painting all its values.
 
 ## 8. Variable Reading and Overrides
 
 Checklist:
 
 - [x] Read variables into immutable snapshots.
-- [ ] Store original detected values separately from user overrides.
-- [ ] Store per-mode user overrides.
-- [ ] Apply overrides only for the active mode by default.
+- [x] Store original detected values separately from user overrides.
+- [x] Store per-mode user overrides.
+- [x] Apply overrides only for the active mode by default.
 - [ ] Resolve variable references such as `var(--primary)` when previewing and exporting.
 - [ ] Support fallback chains such as `var(--brand, var(--primary, oklch(...)))`.
-- [ ] Support applying a preset to one mode or all modes.
-- [ ] Support clearing one variable override.
-- [ ] Support clearing all overrides.
-- [ ] Support resetting to the detected website values.
-- [ ] Preserve invalid but user-entered strings until validation runs.
+- [x] Support applying a preset to one mode or all modes.
+- [x] Support clearing one variable override.
+- [x] Support clearing all overrides.
+- [x] Support resetting to the detected website values.
+- [x] Preserve invalid but user-entered strings until validation runs.
 - [x] Avoid silently dropping variables that are not in the default list.
 
 Implementation checklist:
 
 - [x] Add a `ThemeDocument` or equivalent state object for modes, variables, and metadata.
-- [ ] Apply variable overrides through a dedicated style element or scoped override layer.
-- [ ] Prefer a dedicated style element over writing many values directly to `body.style`.
-- [ ] Make override ownership obvious, for example `<style data-windpanel-overrides>`.
-- [ ] Remove the override element when all overrides are cleared.
-- [ ] Recompute previews from the merged detected values plus overrides.
+- [x] Write only the changed variables, inline with `!important` on `html` and `body`. A style element would lose to inline page styles and can be blocked by a page's CSP.
+- [x] Remember what was there before and put it back when a change is reset.
+- [x] Recompute previews from the merged detected values plus overrides.
 
 ## 9. Presets Page
 
@@ -291,7 +297,6 @@ Feature checklist:
 - [x] Add page title `Presets`.
 - [x] Add primary action for creating a preset.
 - [x] Add import-from-clipboard action.
-- [x] Add future marketplace entry point.
 - [x] Show bundled presets that ship with the extension.
 - [x] Show user-created presets saved in extension storage.
 - [x] Allow applying a preset to the active mode.
@@ -327,8 +332,7 @@ Preset storage checklist:
 
 Marketplace checklist:
 
-- [x] Add placeholder UI for marketplace.
-- [x] Define marketplace preset schema.
+- [ ] Nothing in the panel mentions a marketplace until it exists.
 - [ ] Decide whether marketplace is remote, bundled registry, or both.
 - [ ] Add trust/safety rules for imported marketplace data.
 - [ ] Add later task for publishing community preset packs.
@@ -347,30 +351,19 @@ Current state:
 - [x] OKLCH color editing is not implemented.
 - [x] Non-color previews are basic or missing.
 
-Requested groups:
+Groups, each variable in exactly one:
 
-- [x] Basic
-- [x] Border
-- [x] Typography
+- [x] Colors: background, foreground, primary, secondary, muted, accent, destructive, card, popover, border, input and ring, each next to its foreground.
+- [x] Sidebar: everything starting with `sidebar`.
 - [x] Charts
-- [x] Background
-- [x] Miscellaneous
-
-Grouping rules checklist:
-
-- [ ] Basic includes core semantic colors such as foreground, primary, secondary, muted, accent, destructive, card, and popover.
-- [ ] Border includes border, input, ring, radius, shadow, outline, and radius-derived values.
-- [ ] Typography includes font, text, heading, letter, line, tracking, and weight variables.
-- [ ] Charts includes chart variables and should be editable but can skip complex previews.
-- [ ] Background includes background, surface, sidebar, overlay, card background, and popover background values.
-- [ ] Miscellaneous includes anything not classified elsewhere.
-- [ ] Allow variables to appear in only one primary group.
-- [ ] Keep grouping deterministic and testable.
+- [x] Radius and shadows
+- [x] Typography
+- [x] Other variables: anything the page defines that fits none of these.
 
 Layout checklist:
 
 - [x] Add page title `Variables`.
-- [x] Add add-variable button.
+- [ ] Add variables by hand. For now, paste them in the CSS tab.
 - [x] Use a two-column grid when the panel width supports it.
 - [x] Fall back to one column on narrow widths.
 - [x] Enlarge or adjust the panel width only when needed.
@@ -387,14 +380,14 @@ Input and preview checklist:
 - [x] Color editor supports OKLCH values.
 - [x] Color editor can use an OKLCH-friendly workflow inspired by oklume.com.
 - [x] Hex/rgb/hsl/named colors should still be accepted when valid CSS.
-- [ ] Replace the compact OKLCH controls with an Oklume-quality picker or direct Oklume integration.
-- [ ] Add a color snippet tool that can pick colors from the current page for future reuse.
+- [x] Offer a lightness and chroma plane with hue and opacity sliders, and the contrast ratio.
+- [x] Pick a color from the page where the browser supports it.
 - [x] Border variables show a border preview.
 - [x] Radius variables show a radius preview.
 - [x] Typography variables show a text sample.
 - [x] Chart variables can use simple swatches and raw inputs.
 - [x] Miscellaneous variables detect color-like values when possible.
-- [ ] Invalid values are visibly marked without blocking typing.
+- [x] Invalid values are visibly marked without blocking typing.
 
 ## 11. Theme Page
 
@@ -450,7 +443,7 @@ Parsing checklist:
 - [x] Validate selector blocks.
 - [x] Validate declarations with missing names.
 - [x] Validate declarations with missing values.
-- [ ] Validate missing semicolons where they create ambiguous parsing.
+- [x] Validate missing semicolons where they create ambiguous parsing.
 - [ ] Validate duplicate variables in the same selector and choose a deterministic behavior.
 - [x] Allow unknown selectors but mark them as lower-confidence modes.
 - [x] Allow unknown custom properties and classify them as miscellaneous.
@@ -543,9 +536,9 @@ Checklist:
 Minimum verification commands:
 
 ```bash
-bun run check
+bun run ci
 bun run build
-bun --cwd demo run build
+bun run build:demo
 ```
 
 ## 15. Open Source Project Basics
@@ -553,9 +546,9 @@ bun --cwd demo run build
 Checklist:
 
 - [x] Basic README exists.
-- [ ] Rewrite README around the actual product value.
-- [ ] Add screenshots or GIFs.
-- [ ] Add installation instructions for local development.
+- [x] Rewrite README around the actual product value.
+- [x] Add screenshots or GIFs.
+- [x] Add installation instructions for local development.
 - [ ] Add browser loading instructions for Chromium.
 - [ ] Add browser loading instructions for Firefox.
 - [ ] Add architecture section.
@@ -614,8 +607,8 @@ Checklist:
 - [x] Implement requested variable groups.
 - [x] Add typed previews.
 - [x] Add OKLCH-friendly color workflow.
-- [ ] Store overrides separately from detected values.
-- [ ] Add reset/clear behavior.
+- [x] Store overrides separately from detected values.
+- [x] Add reset and undo.
 
 ### Phase 4: Presets
 
@@ -624,7 +617,6 @@ Checklist:
 - [x] Add persistent user presets.
 - [x] Add import/export validation.
 - [x] Add edit/delete/duplicate/apply flows.
-- [x] Add marketplace placeholder.
 
 ### Phase 5: Theme CSS Editor
 

@@ -1,4 +1,12 @@
 {
   "extends": "./.wxt/tsconfig.json",
-  "exclude": ["demo", "node_modules", "**/*.test.ts"]
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "contentMappers": [
+    {
+      "package": "@sveltejs/ts-content-mapper"
+    }
+  ],
+  "exclude": ["demo", "node_modules", ".output"]
 }

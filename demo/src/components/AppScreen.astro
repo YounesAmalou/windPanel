@@ -1,0 +1,215 @@
+---
+/** A sample back office with shadcn-style tokens on every surface, so each variable has something to change. */
+type Props = { toggle?: boolean };
+
+const { toggle = false } = Astro.props;
+
+const days = [
+  { name: 'Mon', trees: 12, perennials: 18, bulbs: 6 },
+  { name: 'Tue', trees: 9, perennials: 14, bulbs: 8 },
+  { name: 'Wed', trees: 15, perennials: 20, bulbs: 10 },
+  { name: 'Thu', trees: 11, perennials: 16, bulbs: 5 },
+  { name: 'Fri', trees: 18, perennials: 24, bulbs: 12 },
+  { name: 'Sat', trees: 22, perennials: 31, bulbs: 9 },
+];
+const series = [
+  { key: 'trees', label: 'Trees', color: 'bg-chart-1' },
+  { key: 'perennials', label: 'Perennials', color: 'bg-chart-2' },
+  { key: 'bulbs', label: 'Bulbs', color: 'bg-chart-3' },
+] as const;
+const total = days.reduce((sum, day) => sum + day.trees + day.perennials + day.bulbs, 0);
+
+const orders = [
+  { id: 4182, name: 'Marta Lindqvist', items: '3 birches, 12 ferns', total: '€214', status: 'Ready' },
+  { id: 4181, name: 'Owen Adeyemi', items: '40 tulip bulbs', total: '€32', status: 'Packing' },
+  { id: 4179, name: 'Priya Raman', items: '2 olive trees', total: '€388', status: 'Late' },
+  { id: 4178, name: 'Café Lune', items: '18 lavender', total: '€99', status: 'Ready' },
+  { id: 4176, name: 'Tom Becker', items: '1 magnolia', total: '€145', status: 'Delivered' },
+];
+const badges: Record<string, string> = {
+  Ready: 'bg-primary text-primary-foreground',
+  Packing: 'bg-secondary text-secondary-foreground',
+  Late: 'border border-destructive text-destructive',
+  Delivered: 'bg-muted text-muted-foreground',
+};
+const modes = [
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+  { id: 'high-contrast', label: 'High contrast' },
+  { id: 'dim', label: 'Dim' },
+  { id: 'sepia', label: 'Sepia' },
+];
+---
+
+<div class="@container h-full bg-background text-[15px] leading-normal text-foreground" data-ui>
+  <div class="flex h-full">
+    <nav
+      class="hidden w-52 flex-none flex-col gap-1 bg-sidebar p-4 text-sidebar-foreground @4xl:flex"
+      aria-label="Sample app"
+    >
+      <p class="px-3 pt-1 pb-4 font-heading text-lg font-semibold">Fernhill Nursery</p>
+      {
+        ['Orders', 'Deliveries', 'Stock', 'Customers', 'Reports'].map((item, index) => (
+          <span
+            class:list={[
+              'flex items-center justify-between rounded-md px-3 py-2',
+              index === 0
+                ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
+                : 'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+            ]}
+          >
+            {item}
+            {index === 1 && (
+              <span class="rounded-full bg-sidebar-primary px-2 text-sm text-sidebar-primary-foreground">4</span>
+            )}
+          </span>
+        ))
+      }
+    </nav>
+
+    <div class="flex min-w-0 flex-1 flex-col gap-5 p-5 @2xl:p-7">
+      <header class="flex flex-wrap items-center gap-3">
+        <h2 class="mr-auto font-heading text-2xl font-semibold tracking-tight">Orders this week</h2>
+        {
+          toggle ? (
+            <div class="flex flex-wrap gap-1 rounded-lg bg-muted p-1" role="group" aria-label="Site theme">
+              {modes.map((mode) => (
+                <button
+                  type="button"
+                  data-theme-mode={mode.id}
+                  aria-pressed={mode.id === 'light' ? 'true' : 'false'}
+                  class="rounded-md px-3 py-1 text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-card-foreground aria-pressed:shadow-sm"
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span class="hidden rounded-lg border border-input px-3 py-1.5 @xl:inline">Export</span>
+          )
+        }
+        <button type="button" class="rounded-lg bg-primary px-3.5 py-1.5 font-medium text-primary-foreground shadow-sm hover:opacity-90"
+          >New order</button
+        >
+      </header>
+
+      <div class="grid gap-5 @3xl:grid-cols-[1.35fr_1fr]">
+        <section class="rounded-xl border bg-card p-5 text-card-foreground shadow-sm">
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h3 class="mr-auto text-lg font-semibold">{total} orders, busiest on Saturday</h3>
+            {
+              series.map((item) => (
+                <span class="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <i class:list={['size-2.5 rounded-xs', item.color]} />
+                  {item.label}
+                </span>
+              ))
+            }
+          </div>
+          <div class="mt-5 flex h-44 items-end gap-3">
+            {
+              days.map((day) => {
+                const sum = day.trees + day.perennials + day.bulbs;
+                return (
+                  <div class="flex flex-1 flex-col items-center gap-1.5">
+                    <span class="text-sm tabular-nums text-muted-foreground">{sum}</span>
+                    <div class="flex w-full flex-col-reverse overflow-hidden rounded-sm">
+                      {series.map((item) => (
+                        <i class={item.color} style={`height: ${day[item.key] * 1.9}px`} />
+                      ))}
+                    </div>
+                    <span class="text-sm">{day.name}</span>
+                  </div>
+                );
+              })
+            }
+          </div>
+        </section>
+
+        <section class="rounded-xl border bg-card p-5 text-card-foreground shadow-sm">
+          <h3 class="text-lg font-semibold">Book a delivery</h3>
+          <label class="mt-3 block text-sm text-muted-foreground"
+            >Address
+            <input
+              class="mt-1 block h-10 w-full rounded-md border border-input bg-background px-3 text-[15px] text-foreground"
+              value="14 Quay Street"
+            />
+          </label>
+          <div class="mt-3 flex gap-2" role="group" aria-label="Delivery slot">
+            <span class="flex-1 rounded-md bg-accent px-3 py-2 text-center font-medium text-accent-foreground">Morning</span>
+            <span class="flex-1 rounded-md border border-input px-3 py-2 text-center">Afternoon</span>
+          </div>
+          <p class="mt-3 rounded-md border bg-popover px-3 py-2.5 text-sm text-popover-foreground shadow-lg">
+            Van 2 has room for 6 more trees on Friday morning.
+          </p>
+        </section>
+      </div>
+
+      <section class="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">
+        <table class="w-full text-left">
+          <thead class="bg-muted text-sm text-muted-foreground">
+            <tr>
+              <th class="px-5 py-2.5 font-medium">Order</th>
+              <th class="px-3 py-2.5 font-medium">Customer</th>
+              <th class="hidden px-3 py-2.5 font-medium @xl:table-cell">Items</th>
+              <th class="px-3 py-2.5 text-right font-medium">Total</th>
+              <th class="px-5 py-2.5 text-right font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              orders.map((order) => (
+                <tr class="border-t hover:bg-muted">
+                  <td class="px-5 py-3 tabular-nums text-muted-foreground">{order.id}</td>
+                  <td class="px-3 py-3 font-medium">{order.name}</td>
+                  <td class="hidden px-3 py-3 @xl:table-cell">{order.items}</td>
+                  <td class="px-3 py-3 text-right tabular-nums">{order.total}</td>
+                  <td class="px-5 py-3 text-right">
+                    <span class:list={['inline-block rounded-md px-2.5 py-0.5 text-sm font-medium', badges[order.status]]}>
+                      {order.status}
+                    </span>
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </div>
+</div>
+
+{
+  toggle && (
+    <script>
+      // The site's own theme switch, using a different mechanism per mode. WindPanel has to follow all of them.
+      const { documentElement: html, body } = document;
+      const buttons = document.querySelectorAll<HTMLButtonElement>('[data-theme-mode]');
+
+      const current = () => {
+        if (body.dataset.theme === 'sepia') return 'sepia';
+        if (html.dataset.theme === 'dim') return 'dim';
+        if (body.classList.contains('high-contrast')) return 'high-contrast';
+        return html.classList.contains('dark') ? 'dark' : 'light';
+      };
+      const sync = () => {
+        for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.themeMode === current()));
+      };
+
+      for (const button of buttons) {
+        button.addEventListener('click', () => {
+          const mode = button.dataset.themeMode;
+          html.classList.toggle('dark', mode === 'dark');
+          body.classList.toggle('high-contrast', mode === 'high-contrast');
+          if (mode === 'dim') html.dataset.theme = 'dim';
+          else delete html.dataset.theme;
+          if (mode === 'sepia') body.dataset.theme = 'sepia';
+          else delete body.dataset.theme;
+        });
+      }
+
+      const observer = new MutationObserver(sync);
+      for (const element of [html, body]) observer.observe(element, { attributeFilter: ['class', 'data-theme'] });
+    </script>
+  )
+}

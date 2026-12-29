@@ -1,8 +1,18 @@
 ---
-import ThemeHarness from "@/components/ThemeHarness.astro"
-import Layout from "@/layouts/main.astro"
+import AppScreen from '@/components/AppScreen.astro';
+import LivePanel from '@/components/LivePanel.svelte';
+import Layout from '@/layouts/main.astro';
 ---
 
-<Layout title="WindPanel Embedded Demo">
-  <ThemeHarness embedded />
+<Layout
+  title="Try WindPanel in your browser"
+  description="Edit the theme of a sample app with the real WindPanel panel. Nothing to install."
+>
+  <h1 class="sr-only">Try WindPanel on a sample app</h1>
+  <div class="grid min-h-svh lg:grid-cols-[minmax(0,1fr)_400px]">
+    <main class="grid"><AppScreen toggle /></main>
+    <aside class="h-[680px] bg-muted p-3 lg:sticky lg:top-0 lg:h-svh lg:pl-0" data-ui aria-label="WindPanel">
+      <LivePanel client:only="svelte" />
+    </aside>
+  </div>
 </Layout>

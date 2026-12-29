@@ -1,19 +1,16 @@
-import { storage } from 'wxt/utils/storage';
+import { formatColorLike, formatOklch, isHslChannels, parseOklch } from './color';
 import {
   DEFAULT_MODE_ID,
-  THEME_VARIABLES,
-  cloneThemeDocument,
   collectVariablesFromModes,
-  getActiveMode,
-  getMode,
   mergeVariables,
   normalizeVariableName,
   type ThemeDocument,
   type ThemeModeDefinition,
   type ThemeValues,
 } from './theme';
+import { stored } from './storage';
 
-export type PresetSource = 'bundled' | 'user' | 'marketplace';
+export type PresetSource = 'bundled' | 'user';
 
 export type ThemePresetMode = {
   id: string;
@@ -34,13 +31,7 @@ export type ThemePreset = {
   modes: ThemePresetMode[];
 };
 
-type UserPresetsStorage = {
-  getValue: () => Promise<ThemePreset[]>;
-  setValue: (value: ThemePreset[]) => Promise<void>;
-  watch: (callback: (value: ThemePreset[] | null, oldValue: ThemePreset[] | null) => void) => () => void;
-};
-
-export const userPresetsStorage: UserPresetsStorage = createUserPresetsStorage();
+export const userPresetsStorage = stored<ThemePreset[]>('user-presets', []);
 
 export const BUNDLED_PRESETS: ThemePreset[] = [
   createBundledPreset('violet-focus', 'Violet Focus', {
@@ -187,7 +178,11 @@ export const BUNDLED_PRESETS: ThemePreset[] = [
   }),
 ];
 
-export function createPresetFromDocument(document: ThemeDocument, name: string, source: PresetSource = 'user'): ThemePreset {
+export function createPresetFromDocument(
+  document: ThemeDocument,
+  name: string,
+  source: PresetSource = 'user',
+): ThemePreset {
   const now = Date.now();
   const variables = document.variables.length > 0 ? document.variables : collectVariablesFromModes(document.modes);
 
@@ -208,36 +203,28 @@ export function createPresetFromDocument(document: ThemeDocument, name: string, 
   };
 }
 
-export function applyPresetToDocument(
-  document: ThemeDocument,
-  preset: ThemePreset,
-  options: { modeId?: string; allModes?: boolean } = {},
-): ThemeDocument {
-  const next = cloneThemeDocument(document);
-  const targetMode = options.modeId ? getMode(next, options.modeId) : getActiveMode(next);
+/** The preset's values for one of the page's modes, written in the page's own colour notation. */
+export function presetValuesFor(preset: ThemePreset, mode: ThemeModeDefinition): ThemeValues {
+  const byId = preset.modes.find((item) => item.id === mode.id || item.selector === mode.selector);
+  // "dim" or "midnight" have no counterpart in most presets: match them by how dark they are.
+  const byLightness = preset.modes.find((item) => isDark(item.values) === isDark(mode.values));
+  const values = (byId ?? byLightness ?? preset.modes[0])?.values ?? {};
 
-  if (options.allModes) {
-    for (const mode of next.modes) {
-      const presetMode = findPresetModeForMode(preset, mode);
-      if (presetMode) {
-        mode.values = {
-          ...mode.values,
-          ...withoutEmptyValues(presetMode.values),
-        };
-      }
-    }
-  } else if (targetMode) {
-    const presetMode = findPresetModeForMode(preset, targetMode) || preset.modes[0];
-    targetMode.values = {
-      ...targetMode.values,
-      ...withoutEmptyValues(presetMode?.values || {}),
-    };
-  }
+  return Object.fromEntries(
+    Object.entries(values)
+      .filter(([, value]) => value.trim())
+      .map(([variable, value]) => {
+        const color = isHslChannels(mode.values[variable] ?? '') ? parseOklch(value) : undefined;
+        return [variable, color ? formatColorLike(color, mode.values[variable] ?? '') : value];
+      }),
+  );
+}
 
-  next.variables = mergeVariables(next.variables, preset.variables);
-  next.updatedAt = Date.now();
-
-  return next;
+function isDark(values: ThemeValues): boolean {
+  const background = values.background ?? '';
+  const channels = background.match(/([\d.]+)%(?:\s*\/.*)?$/);
+  if (isHslChannels(background)) return Number(channels?.[1] ?? 100) < 50;
+  return (parseOklch(background)?.l ?? 1) < 0.5;
 }
 
 export function normalizePreset(input: unknown): ThemePreset | undefined {
@@ -258,14 +245,16 @@ export function normalizePreset(input: unknown): ThemePreset | undefined {
         }))
       : [];
 
-	  const modes = rawModes
-	    .filter((mode): mode is ThemePresetMode => Boolean(mode && typeof mode.id === 'string' && typeof mode.values === 'object'))
-	    .map((mode) => ({
-	      id: mode.id,
-	      label: mode.id === DEFAULT_MODE_ID ? 'Light' : mode.label || mode.id,
-	      selector: mode.selector || (mode.id === DEFAULT_MODE_ID ? ':root' : `.${mode.id}`),
-	      values: normalizeValues(mode.values),
-	    }));
+  const modes = rawModes
+    .filter((mode): mode is ThemePresetMode =>
+      Boolean(mode && typeof mode.id === 'string' && typeof mode.values === 'object'),
+    )
+    .map((mode) => ({
+      id: mode.id,
+      label: mode.id === DEFAULT_MODE_ID ? 'Light' : mode.label || mode.id,
+      selector: mode.selector || (mode.id === DEFAULT_MODE_ID ? ':root' : `.${mode.id}`),
+      values: normalizeValues(mode.values),
+    }));
 
   if (modes.length === 0) return undefined;
 
@@ -274,7 +263,7 @@ export function normalizePreset(input: unknown): ThemePreset | undefined {
     id: value.id || `${slugify(value.name)}-${now.toString(36)}`,
     name: value.name,
     description: value.description,
-    source: value.source === 'bundled' || value.source === 'marketplace' ? value.source : 'user',
+    source: 'user',
     createdAt: value.createdAt || now,
     updatedAt: now,
     variables: mergeVariables(value.variables || [], ...modes.map((mode) => Object.keys(mode.values))),
@@ -282,21 +271,17 @@ export function normalizePreset(input: unknown): ThemePreset | undefined {
   };
 }
 
-function createBundledPreset(
-  id: string,
-  name: string,
-  values: { light: ThemeValues; dark: ThemeValues },
-): ThemePreset {
+function createBundledPreset(id: string, name: string, values: { light: ThemeValues; dark: ThemeValues }): ThemePreset {
   const now = 1779316800000;
-  const lightValues = withDefaultVariables(values.light);
-  const darkValues = withDefaultVariables(values.dark);
+  const lightValues = withDerivedValues(values.light);
+  const darkValues = withDerivedValues(values.dark);
   const modes = [
-	    {
-	      id: DEFAULT_MODE_ID,
-	      label: 'Light',
-	      selector: ':root',
-	      values: lightValues,
-	    },
+    {
+      id: DEFAULT_MODE_ID,
+      label: 'Light',
+      selector: ':root',
+      values: lightValues,
+    },
     {
       id: 'dark',
       label: 'Dark',
@@ -312,19 +297,38 @@ function createBundledPreset(
     source: 'bundled',
     createdAt: now,
     updatedAt: now,
-    variables: collectVariablesFromModes(modes as ThemeModeDefinition[]),
+    variables: mergeVariables(Object.keys(lightValues), Object.keys(darkValues)),
     modes,
   };
 }
 
-function withDefaultVariables(values: ThemeValues): ThemeValues {
-  const output: ThemeValues = { ...values };
+/** Fills the tokens a bundled preset leaves out, so popovers, charts and the sidebar match it. */
+function withDerivedValues(values: ThemeValues): ThemeValues {
+  const primary = parseOklch(values.primary ?? '');
+  const chart = (shift: number, lightness: number) =>
+    primary
+      ? formatOklch({ l: lightness, c: Math.min(primary.c, 0.17), h: (primary.h + shift) % 360, alpha: 1 })
+      : (values.primary ?? '');
 
-  for (const variable of THEME_VARIABLES) {
-    output[variable] = values[variable] || '';
-  }
-
-  return output;
+  return {
+    popover: values.card ?? '',
+    'popover-foreground': values['card-foreground'] ?? '',
+    destructive: 'oklch(0.58 0.22 27)',
+    'chart-1': values.primary ?? '',
+    'chart-2': chart(35, 0.7),
+    'chart-3': chart(-40, 0.6),
+    'chart-4': chart(70, 0.78),
+    'chart-5': values.accent ?? '',
+    sidebar: values.card ?? '',
+    'sidebar-foreground': values.foreground ?? '',
+    'sidebar-primary': values.primary ?? '',
+    'sidebar-primary-foreground': values['primary-foreground'] ?? '',
+    'sidebar-accent': values.secondary ?? '',
+    'sidebar-accent-foreground': values['secondary-foreground'] ?? '',
+    'sidebar-border': values.border ?? '',
+    'sidebar-ring': values.ring ?? '',
+    ...values,
+  };
 }
 
 function pickValues(values: ThemeValues, variables: readonly string[]): ThemeValues {
@@ -337,48 +341,21 @@ function pickValues(values: ThemeValues, variables: readonly string[]): ThemeVal
   return output;
 }
 
-function createUserPresetsStorage(): UserPresetsStorage {
-  const browserRuntime = (globalThis as typeof globalThis & { browser?: { runtime?: unknown } }).browser?.runtime;
-
-  if (!browserRuntime) {
-    return {
-      async getValue() {
-        return [];
-      },
-      async setValue() {},
-      watch() {
-        return () => {};
-      },
-    };
-  }
-
-  return storage.defineItem<ThemePreset[]>('local:windpanel-user-presets', {
-    fallback: [],
-  });
-}
-
 function normalizeValues(values: ThemeValues): ThemeValues {
   return Object.fromEntries(
-    Object.entries(values || {}).map(([name, value]) => [normalizeVariableName(name), typeof value === 'string' ? value : String(value)]),
-  );
-}
-
-function withoutEmptyValues(values: ThemeValues): ThemeValues {
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim().length > 0));
-}
-
-function findPresetModeForMode(preset: ThemePreset, mode: ThemeModeDefinition): ThemePresetMode | undefined {
-  return (
-    preset.modes.find((presetMode) => presetMode.id === mode.id) ||
-    preset.modes.find((presetMode) => presetMode.selector === mode.selector) ||
-    preset.modes.find((presetMode) => presetMode.id === DEFAULT_MODE_ID)
+    Object.entries(values || {}).map(([name, value]) => [
+      normalizeVariableName(name),
+      typeof value === 'string' ? value : String(value),
+    ]),
   );
 }
 
 function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'preset';
+  return (
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'preset'
+  );
 }

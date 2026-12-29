@@ -1,8 +1,13 @@
 ---
-import ThemeHarness from "@/components/ThemeHarness.astro"
-import Layout from "@/layouts/main.astro"
+import AppScreen from '@/components/AppScreen.astro';
+import Layout from '@/layouts/main.astro';
 ---
 
-<Layout title="WindPanel Extension Demo">
-  <ThemeHarness />
+<Layout
+  title="WindPanel test page"
+  description="A sample app with five theme modes for trying the WindPanel extension."
+  index={false}
+>
+  <h1 class="sr-only">WindPanel test page</h1>
+  <main class="grid min-h-svh"><AppScreen toggle /></main>
 </Layout>
