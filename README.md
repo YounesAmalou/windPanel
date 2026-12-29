@@ -14,7 +14,7 @@ Edit any Tailwind theme, live. WindPanel is a browser extension that finds the t
 - Saves presets, and accepts a pasted `globals.css`.
 - Copies only what you changed, under the right selectors.
 
-It collects nothing: see [PRIVACY.md](PRIVACY.md).
+The extension collects nothing: see [PRIVACY.md](PRIVACY.md).
 
 ## Development
 
